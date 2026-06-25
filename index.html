@@ -208,7 +208,7 @@ renderCtx();
 const script = [
   {type:'preload', label:'Preload · 预加载（代码强制注入两条 system message）', icon:'⚙️',
    multi:[['sys',900],['mem',420],['doc',520]],
-   text:'会话启动，后端把上下文预先注入：\n① 静态 System Prompt（橙小欣人设 + 医学安全规则）\n② 第二条 system message = USER PROFILE：Memory（称呼/沟通偏好/服务背景，仅作背景）+ 病历档案（用药/治疗阶段/化验，作事实源）。\n维D偏低等信息此刻已在上下文，模型无需、也没有"读档案"的工具。'},
+   text:'会话启动，后端把上下文预先注入：\n① 静态 System Prompt（橙小欣人设 + 医学安全规则）\n② 第二条 system message = USER PROFILE：Memory（称呼/沟通偏好/服务背景，仅作背景）+ 病历档案（用药/治疗阶段/化验，作事实源）。'},
 
   {type:'user', label:'User Message · 用户提问', icon:'👤', addTo:'mem', tok:320,
    text:'我在吃他莫昔芬，最近骨痛加重了，可以同时吃钙片缓解吗？'},
