@@ -9,7 +9,7 @@
     --bg:#f6f8fb; --panel:#ffffff; --panel2:#f1f5f9; --border:#e3e8ef;
     --text:#1e2733; --muted:#6b7787;
     --user:#2f7ff0; --think:#8b5cf6; --tool:#e07c1f; --result:#16a34a; --answer:#ef6c2e;
-    --seg-sys:#3a86ff; --seg-mem:#8b5cf6; --seg-tool:#f59e0b; --seg-cur:#22c55e; --seg-free:#eaeef3;
+    --seg-sys:#3a86ff; --seg-mem:#8b5cf6; --seg-doc:#06b6d4; --seg-tool:#f59e0b; --seg-cur:#22c55e; --seg-free:#eaeef3;
   }
   *{box-sizing:border-box}
   html,body{margin:0}
@@ -39,6 +39,7 @@
   .seg{height:100%; width:0; transition:width .55s cubic-bezier(.4,0,.2,1)}
   .seg.sys{background:linear-gradient(180deg,#5b9bff,#3a86ff)}
   .seg.mem{background:linear-gradient(180deg,#a78bfa,#8b5cf6)}
+  .seg.doc{background:linear-gradient(180deg,#22d3ee,#06b6d4)}
   .seg.tool{background:linear-gradient(180deg,#fbbf24,#f59e0b)}
   .seg.cur{background:linear-gradient(180deg,#34d399,#22c55e)}
   .bar.warn{box-shadow:inset 0 0 0 1px rgba(255,90,60,.5), 0 0 10px rgba(255,90,60,.25)}
@@ -95,7 +96,7 @@
   .fly{position:fixed; z-index:50; pointer-events:none; font-size:10px; font-weight:700; color:#fff;
     padding:2px 7px; border-radius:999px; box-shadow:0 3px 10px rgba(0,0,0,.2);
     transition:transform .6s cubic-bezier(.4,0,.2,1), opacity .6s; transform:translate(0,0) scale(1)}
-  .fly.sys{background:var(--seg-sys)} .fly.mem{background:var(--seg-mem)}
+  .fly.sys{background:var(--seg-sys)} .fly.mem{background:var(--seg-mem)} .fly.doc{background:var(--seg-doc)}
   .fly.tool{background:var(--seg-tool)} .fly.cur{background:var(--seg-cur)}
 
   /* ===== 控制条（内联，便于嵌入） ===== */
@@ -120,7 +121,7 @@
     <div class="logo">🍊</div>
     <h1>橙小欣 · Agent 推理循环（ReAct Loop）</h1>
   </div>
-  <div class="sub">乳腺癌患者用药问答 · CoT 思维链 → Tool Calling → Tool Result → 多轮迭代 → Final Answer</div>
+  <div class="sub">乳腺癌患者用药问答 · 预加载（System Prompt + 档案/记忆）→ CoT → Tool Calling → Tool Result → 多轮迭代 → Final Answer</div>
 
   <!-- 上下文窗口进度条 -->
   <div class="ctxwrap">
@@ -131,12 +132,14 @@
     <div class="bar" id="bar">
       <div class="seg sys" id="segSys"></div>
       <div class="seg mem" id="segMem"></div>
+      <div class="seg doc" id="segDoc"></div>
       <div class="seg tool" id="segTool"></div>
       <div class="seg cur" id="segCur"></div>
     </div>
     <div class="legend">
       <span class="item item-sys"><i style="background:var(--seg-sys)"></i>System Prompt <em>系统提示词</em> <b id="ltSys">0</b></span>
-      <span class="item item-mem"><i style="background:var(--seg-mem)"></i>Memory <em>记忆·档案·历史</em> <b id="ltMem">0</b></span>
+      <span class="item item-mem"><i style="background:var(--seg-mem)"></i>Memory <em>记忆·服务背景</em> <b id="ltMem">0</b></span>
+      <span class="item item-doc"><i style="background:var(--seg-doc)"></i>Profile <em>病历档案·事实源</em> <b id="ltDoc">0</b></span>
       <span class="item item-tool"><i style="background:var(--seg-tool)"></i>Tool Result <em>工具结果</em> <b id="ltTool">0</b></span>
       <span class="item item-cur"><i style="background:var(--seg-cur)"></i>CoT + Output <em>思维链·回答</em> <b id="ltCur">0</b></span>
       <span class="item"><i style="background:var(--seg-free)"></i>Free <em>剩余</em></span>
@@ -179,56 +182,55 @@ let speed=1;
 speedEl.addEventListener('input',e=>speed=parseFloat(e.target.value));
 const wait = ms => new Promise(r=>setTimeout(r, ms/speed));
 
-const CTX0 = { sys:900, mem:600, tool:0, cur:0 };
+// 起始清零，由「预加载」步把 System Prompt / Memory / 病历档案分别飞入
+const CTX0 = { sys:0, mem:0, doc:0, tool:0, cur:0 };
 const ctx = { ...CTX0 };
 function renderCtx(){
-  const total = ctx.sys+ctx.mem+ctx.tool+ctx.cur;
+  const total = ctx.sys+ctx.mem+ctx.doc+ctx.tool+ctx.cur;
   const pct = total/MAX_CTX;
   $('segSys').style.width  = (ctx.sys /MAX_CTX*100)+'%';
   $('segMem').style.width  = (ctx.mem /MAX_CTX*100)+'%';
+  $('segDoc').style.width  = (ctx.doc /MAX_CTX*100)+'%';
   $('segTool').style.width = (ctx.tool/MAX_CTX*100)+'%';
   $('segCur').style.width  = (ctx.cur /MAX_CTX*100)+'%';
   $('ctxUsed').textContent = Math.round(total).toLocaleString();
   $('ctxPct').textContent  = (pct*100).toFixed(1)+'%';
   $('ltSys').textContent  = Math.round(ctx.sys).toLocaleString();
   $('ltMem').textContent  = Math.round(ctx.mem).toLocaleString();
+  $('ltDoc').textContent  = Math.round(ctx.doc).toLocaleString();
   $('ltTool').textContent = Math.round(ctx.tool).toLocaleString();
   $('ltCur').textContent  = Math.round(ctx.cur).toLocaleString();
   $('bar').classList.toggle('warn', pct>0.75);
 }
 renderCtx();
 
-// 脚本：完整 ReAct 循环（3 轮迭代），匹配真实 cx-agent 工具
+// 脚本：忠实 cx-agent 真实逻辑 —— 档案为开局预加载（非工具读取），2 轮迭代
 const script = [
+  {type:'preload', label:'Preload · 预加载（代码强制注入两条 system message）', icon:'⚙️',
+   multi:[['sys',900],['mem',420],['doc',520]],
+   text:'会话启动，后端把上下文预先注入：\n① 静态 System Prompt（橙小欣人设 + 医学安全规则）\n② 第二条 system message = USER PROFILE：Memory（称呼/沟通偏好/服务背景，仅作背景）+ 病历档案（用药/治疗阶段/化验，作事实源）。\n维D偏低等信息此刻已在上下文，模型无需、也没有"读档案"的工具。'},
+
   {type:'user', label:'User Message · 用户提问', icon:'👤', addTo:'mem', tok:320,
    text:'我在吃他莫昔芬，最近骨痛加重了，可以同时吃钙片缓解吗？'},
 
   {type:'iter', text:'— Iteration 1 · 第 1 轮迭代 —'},
   {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:360,
-   text:'这是医学用药问题：他莫昔芬 + 钙片同服安全性，且骨痛加重需评估。按规则，医学问题必须先调用 grade_medical_risk 做风险分级。'},
-  {type:'tool', label:'Tool Calling · grade_medical_risk <span class="tn">医学风险分级 · 定级 S/A/B0/B1/C，医学问题必先调用</span>', icon:'🔧', addTo:'cur', tok:140,
+   text:'这是医学用药问题。本轮无需读报告/历史，按规则医学问题在回答前必须先调用一次 grade_medical_risk 做风险分级。'},
+  {type:'tool', label:'Tool Calling · grade_medical_risk <span class="tn">医学风险分级 · 定级 S/A/B0/B1/C，医学问题必先调用一次</span>', icon:'🔧', addTo:'cur', tok:140,
    code:'grade_medical_risk({\n  <k>reason</k>: <s>"他莫昔芬治疗中，问钙片同服安全性，伴骨痛加重"</s>,\n  <k>level</k>: <s>"B1"</s>,\n  <k>category</k>: <s>"medication_treatment"</s>\n})'},
   {type:'result', label:'Tool Result · TOOL_CALL_END (42ms)', icon:'📥', addTo:'tool', tok:360,
    text:'{ "level":"B1", "strategy":"近期复诊评估，无急症信号；\n  需向医生/药师确认同服间隔，给安全的居家缓解建议" }', loop:true},
 
   {type:'iter', text:'— Iteration 2 · 第 2 轮迭代 —'},
-  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:340,
-   text:'已分级 B1。回答前需核对她的结构化档案：当前用药、治疗阶段、近期化验（钙/维D、骨密度），避免给出与她情况冲突的建议。调用 saved_content。'},
-  {type:'tool', label:'Tool Calling · saved_content <span class="tn">读取患者档案 · 用药/治疗阶段/化验，让回答贴合真实情况</span>', icon:'🔧', addTo:'cur', tok:140,
-   code:'saved_content({\n  <k>action</k>: <s>"read"</s>,\n  <k>type</k>: <s>"profile"</s>,\n  <k>fields</k>: [<s>"medications"</s>,<s>"phase"</s>,<s>"recent_labs"</s>]\n})'},
-  {type:'result', label:'Tool Result · TOOL_CALL_END (88ms)', icon:'📥', addTo:'tool', tok:480,
-   text:'{ "medications":["他莫昔芬 20mg qd"], "phase":"内分泌治疗 8个月",\n  "recent_labs":{"VitD":"偏低 18ng/mL","骨密度":"未查"} }', loop:true},
-
-  {type:'iter', text:'— Iteration 3 · 第 3 轮迭代 —'},
   {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:380,
-   text:'档案显示维D偏低、骨密度未查——骨痛可能与此相关。她可安全补钙，但需与他莫昔芬间隔；同时该提示复诊查骨密度。调 generate_plan 取居家缓解材料。'},
-  {type:'tool', label:'Tool Calling · generate_plan <span class="tn">生成居家干预方案 · 按症状匹配跟练/科普材料</span>', icon:'🔧', addTo:'cur', tok:140,
+   text:'已分级 B1。预加载的病历档案显示：他莫昔芬治疗中、维D偏低、骨密度未查——骨痛可能与此相关。为她匹配可跟练的居家干预材料，调用 generate_plan。'},
+  {type:'tool', label:'Tool Calling · generate_plan <span class="tn">生成居家干预方案 · 仅匹配症状跟练视频，不含用药/处方</span>', icon:'🔧', addTo:'cur', tok:140,
    code:'generate_plan({\n  <k>symptom</k>: <s>"内分泌治疗期骨关节痛"</s>,\n  <k>context</k>: <s>"维D偏低，需复诊评估"</s>\n})'},
-  {type:'result', label:'Tool Result · TOOL_CALL_END (310ms)', icon:'📥', addTo:'tool', tok:560,
-   text:'{ "materials":["热敷+关节舒展跟练视频","补钙/维D饮食卡"],\n  "advice":"钙片与他莫昔芬间隔≥2h；建议复诊查骨密度+维D" }'},
+  {type:'result', label:'Tool Result · TOOL_CALL_END (310ms)', icon:'📥', addTo:'tool', tok:520,
+   text:'{ "resource_ref":"r1", "title":"热敷+关节舒展跟练视频" }'},
 
-  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:280,
-   text:'三项信息都齐了：安全性、她的档案、缓解方案。信息充分，stop_reason=stop，进入 Final Answer。'},
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:260,
+   text:'信息已充分：安全性（G1）+ 预加载病历档案 + 干预材料（generate_plan）。ReAct 结束，stop_reason=stop，进入 Final Answer（处方决策交给医生）。'},
   {type:'answer', label:'Final Answer · ANSWER_START', icon:'🍊', addTo:'cur', tok:700,
    parts:[
      '钙片和他莫昔芬可以一起吃，但记得间隔 2 小时以上——不是能不能的问题，是怕它们在胃里互相影响吸收。',
@@ -237,7 +239,7 @@ const script = [
    ]},
 ];
 
-const segOf = {sys:'sys', mem:'mem', tool:'tool', cur:'cur'};
+const segOf = {sys:'sys', mem:'mem', doc:'doc', tool:'tool', cur:'cur'};
 const kMap={think:'think',tool:'tool',result:'result',answer:'answer'};
 function setNode(k){ cycleNodes.forEach(n=>n.classList.toggle('active', n.dataset.k===k)); }
 // 智能滚动：用户上滑后暂停自动滚动，拉回底部时恢复
@@ -296,6 +298,14 @@ async function doStep(){
   scrollFeed(); await wait(160);
 
   const body=msg.querySelector('.body');
+
+  // 预加载：写文本后，把 System Prompt / Memory / 病历档案依次飞入进度条
+  if(step.type==='preload'){
+    await typeInto(body, step.text, false);
+    for(const [seg,tok] of step.multi){ await flyToBar(msg, seg, tok); await wait(120); }
+    idx++; updateInfo(); return;
+  }
+
   if(step.type==='tool'){
     const html = step.code
       .replace(/^(\w+)\(/,'<span class="fn">$1</span>(')
@@ -333,9 +343,9 @@ function updateInfo(){
   if(done && !busy){
     setNode('answer');
     if(!document.getElementById('endtag')){
-      const total=ctx.sys+ctx.mem+ctx.tool+ctx.cur;
+      const total=ctx.sys+ctx.mem+ctx.doc+ctx.tool+ctx.cur;
       const end=document.createElement('div'); end.id='endtag'; end.className='iter-tag'; end.style.borderStyle='solid';
-      end.textContent=`✓ MESSAGE_END · 3 Iterations · 4 Tool Calls · Context ${Math.round(total).toLocaleString()} / ${MAX_CTX.toLocaleString()}`;
+      end.textContent=`✓ MESSAGE_END · 2 Iterations · 2 Tool Calls · Context ${Math.round(total).toLocaleString()} / ${MAX_CTX.toLocaleString()}`;
       feed.appendChild(end); requestAnimationFrame(()=>end.classList.add('show')); scrollFeed();
     }
     playBtn.textContent='✓ 完成'; playBtn.disabled=true;
@@ -365,7 +375,7 @@ async function playAll(){
 function reset(){
   idx=0; busy=false; autoplay=false; stickToBottom=true;
   feed.innerHTML=''; cycleNodes.forEach(n=>n.classList.remove('active')); loopback.classList.remove('show');
-  ctx.sys=CTX0.sys; ctx.mem=CTX0.mem; ctx.tool=0; ctx.cur=0; renderCtx();
+  ctx.sys=0; ctx.mem=0; ctx.doc=0; ctx.tool=0; ctx.cur=0; renderCtx();
   playBtn.textContent='▶ 自动播放'; playBtn.disabled=false; nextBtn.disabled=false;
   updateInfo();
 }
