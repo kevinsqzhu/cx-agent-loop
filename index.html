@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>橙小欣 · Agent 推理循环动画</title>
+<style>
+  :root{
+    --bg:#f6f8fb; --panel:#ffffff; --panel2:#f1f5f9; --border:#e3e8ef;
+    --text:#1e2733; --muted:#6b7787;
+    --user:#2f7ff0; --think:#8b5cf6; --tool:#e07c1f; --result:#16a34a; --answer:#ef6c2e;
+    --seg-sys:#3a86ff; --seg-mem:#8b5cf6; --seg-tool:#f59e0b; --seg-cur:#22c55e; --seg-free:#eaeef3;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:radial-gradient(900px 420px at 50% -12%,#eef3fb,#f6f8fb 55%);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,Helvetica,Arial,sans-serif;
+    display:flex; justify-content:center; padding:12px;
+  }
+  .app{width:100%; max-width:760px}
+
+  /* 标题 */
+  .title{display:flex; align-items:center; gap:8px; margin-bottom:2px}
+  .logo{width:24px;height:24px;border-radius:7px;background:linear-gradient(135deg,#ff8a4c,#ff5e3a);
+    display:grid;place-items:center;font-size:14px;box-shadow:0 3px 10px rgba(255,94,58,.35)}
+  h1{font-size:15px; font-weight:600; margin:0; letter-spacing:.2px}
+  .sub{color:var(--muted); font-size:11px; margin:3px 0 10px; line-height:1.4}
+
+  /* ===== 上下文窗口进度条 ===== */
+  .ctxwrap{background:var(--panel); border:1px solid var(--border); border-radius:11px; padding:9px 12px; margin-bottom:10px;
+    box-shadow:0 4px 14px rgba(30,50,90,.06)}
+  .ctxhead{display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px}
+  .ctxhead .lbl{font-size:11.5px; font-weight:600}
+  .ctxhead .num{font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums}
+  .ctxhead .num b{color:var(--text); font-weight:600}
+  .bar{height:13px; border-radius:7px; background:var(--seg-free); overflow:hidden; display:flex; box-shadow:inset 0 0 0 1px rgba(0,0,0,.05)}
+  .seg{height:100%; width:0; transition:width .55s cubic-bezier(.4,0,.2,1)}
+  .seg.sys{background:linear-gradient(180deg,#5b9bff,#3a86ff)}
+  .seg.mem{background:linear-gradient(180deg,#a78bfa,#8b5cf6)}
+  .seg.tool{background:linear-gradient(180deg,#fbbf24,#f59e0b)}
+  .seg.cur{background:linear-gradient(180deg,#34d399,#22c55e)}
+  .bar.warn{box-shadow:inset 0 0 0 1px rgba(255,90,60,.5), 0 0 10px rgba(255,90,60,.25)}
+  .legend{display:flex; gap:11px; flex-wrap:wrap; margin-top:6px}
+  .legend .item{font-size:10px; color:var(--muted); display:flex; align-items:center; gap:4px}
+  .legend i{width:9px;height:9px;border-radius:3px;display:inline-block}
+  .legend b{font-variant-numeric:tabular-nums; color:var(--text); font-weight:600}
+  .legend em{font-style:normal;opacity:.7}
+
+  /* ===== 循环阶段 ===== */
+  .cycle{display:flex; align-items:center; justify-content:center; gap:6px; margin-bottom:10px; flex-wrap:wrap}
+  .node{display:flex; align-items:center; gap:6px; padding:5px 10px; border-radius:999px;
+    background:var(--panel); border:1px solid var(--border); font-size:11px; color:var(--muted); transition:all .3s}
+  .node .dot{width:6px;height:6px;border-radius:50%;background:var(--border);transition:all .3s}
+  .node.active{color:var(--text); transform:translateY(-1px); box-shadow:0 4px 11px rgba(30,50,90,.12)}
+  /* 节点高亮色与进度条图例一致：CoT/Final Answer→绿(CoT+Output)，Tool Calling/Tool Result→琥珀(Tool) */
+  .node.active.think{background:rgba(34,197,94,.13);border-color:var(--seg-cur)} .node.active.think .dot{background:var(--seg-cur);box-shadow:0 0 8px var(--seg-cur)}
+  .node.active.tool{background:rgba(245,158,11,.13);border-color:var(--seg-tool)} .node.active.tool .dot{background:var(--seg-tool);box-shadow:0 0 8px var(--seg-tool)}
+  .node.active.result{background:rgba(245,158,11,.13);border-color:var(--seg-tool)} .node.active.result .dot{background:var(--seg-tool);box-shadow:0 0 8px var(--seg-tool)}
+  .node.active.answer{background:rgba(34,197,94,.13);border-color:var(--seg-cur)} .node.active.answer .dot{background:var(--seg-cur);box-shadow:0 0 8px var(--seg-cur)}
+  .arrow{color:var(--border); font-size:12px}
+  .loopback{font-size:10.5px;color:var(--tool);opacity:0;transition:opacity .4s;white-space:nowrap}
+  .loopback.show{opacity:1}
+
+  /* ===== 消息流（内部滚动，固定高度） ===== */
+  .feedwrap{height:220px; overflow-y:auto; padding:2px 2px 2px; scroll-behavior:smooth}
+  .feedwrap::-webkit-scrollbar{width:6px} .feedwrap::-webkit-scrollbar-thumb{background:#d3dae3;border-radius:3px}
+  .feed{display:flex; flex-direction:column; gap:9px}
+  .msg{border:1px solid var(--border); background:var(--panel); border-radius:11px; padding:9px 12px;
+    box-shadow:0 2px 7px rgba(30,50,90,.05);
+    opacity:0; transform:translateY(10px); transition:opacity .35s, transform .35s}
+  .msg.show{opacity:1; transform:none}
+  .msg .head{display:flex; align-items:center; flex-wrap:wrap; gap:5px 7px; font-size:10.5px; font-weight:600; letter-spacing:.2px; margin-bottom:5px}
+  .msg .head .tn{font-weight:400; color:var(--muted); font-size:10px}
+  .badge{width:18px;height:18px;border-radius:6px;display:grid;place-items:center;font-size:11px}
+  .msg .body{font-size:12px; line-height:1.55; white-space:pre-wrap}
+  .cursor{display:inline-block;width:5px;height:12px;background:currentColor;margin-left:1px;animation:blink 1s steps(2) infinite;vertical-align:-2px}
+  @keyframes blink{50%{opacity:0}}
+
+  /* 统一素雅配色：所有卡片用中性边框 + 柔和标题色，仅细微区分 */
+  .msg .head{color:#5a6675}
+  .badge{background:#eef1f6}
+  .msg.think .body{color:var(--muted); font-style:italic}
+  .msg.tool .body, .msg.result .body{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace; font-size:11px; background:#f6f8fb; border:1px solid var(--border); border-radius:7px; padding:7px 9px; color:#4a5562; line-height:1.5}
+  .msg.tool .body .k, .msg.result .body .k{color:#5b6b8c} .msg.tool .body .s, .msg.result .body .s{color:#3f8a5b} .msg.tool .body .fn{color:#9a6a2e;font-weight:600}
+  .msg.answer{background:linear-gradient(180deg,#fafbfd,var(--panel))}
+  .msg.answer .body .brk{display:block;height:6px}
+
+  .iter-tag{align-self:center; font-size:10px; color:var(--muted); background:var(--panel2); border:1px dashed var(--border);
+    padding:2px 11px; border-radius:999px; opacity:0; transform:scale(.92); transition:all .3s}
+  .iter-tag.show{opacity:1; transform:none}
+
+  /* 飞向进度条的 token 小球 */
+  .fly{position:fixed; z-index:50; pointer-events:none; font-size:10px; font-weight:700; color:#fff;
+    padding:2px 7px; border-radius:999px; box-shadow:0 3px 10px rgba(0,0,0,.2);
+    transition:transform .6s cubic-bezier(.4,0,.2,1), opacity .6s; transform:translate(0,0) scale(1)}
+  .fly.sys{background:var(--seg-sys)} .fly.mem{background:var(--seg-mem)}
+  .fly.tool{background:var(--seg-tool)} .fly.cur{background:var(--seg-cur)}
+
+  /* ===== 控制条（内联，便于嵌入） ===== */
+  .controls{display:flex; gap:8px; align-items:center; justify-content:center; flex-wrap:wrap; margin-top:10px;
+    padding-top:10px; border-top:1px solid var(--border)}
+  button{font:inherit; font-size:12px; padding:6px 14px; border-radius:8px; border:1px solid var(--border);
+    background:var(--panel2); color:var(--text); cursor:pointer; transition:all .2s}
+  button:hover:not(:disabled){border-color:var(--user); color:var(--user)}
+  button.primary{background:var(--answer); border-color:var(--answer); color:#fff; font-weight:600}
+  button.primary:hover:not(:disabled){filter:brightness(1.06); color:#fff}
+  button.next{background:var(--user); border-color:var(--user); color:#fff; font-weight:600}
+  button.next:hover:not(:disabled){filter:brightness(1.06); color:#fff}
+  button:disabled{opacity:.4; cursor:not-allowed}
+  .speed{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:11px}
+  input[type=range]{accent-color:var(--answer); width:78px}
+  .stepinfo{font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="title">
+    <div class="logo">🍊</div>
+    <h1>橙小欣 · Agent 推理循环（ReAct Loop）</h1>
+  </div>
+  <div class="sub">乳腺癌患者用药问答 · CoT 思维链 → Tool Calling → Tool Result → 多轮迭代 → Final Answer</div>
+
+  <!-- 上下文窗口进度条 -->
+  <div class="ctxwrap">
+    <div class="ctxhead">
+      <span class="lbl">Context Window · 上下文窗口</span>
+      <span class="num"><b id="ctxUsed">0</b> / <b id="ctxMax">8,192</b> tokens · <b id="ctxPct">0%</b></span>
+    </div>
+    <div class="bar" id="bar">
+      <div class="seg sys" id="segSys"></div>
+      <div class="seg mem" id="segMem"></div>
+      <div class="seg tool" id="segTool"></div>
+      <div class="seg cur" id="segCur"></div>
+    </div>
+    <div class="legend">
+      <span class="item item-sys"><i style="background:var(--seg-sys)"></i>System Prompt <em>系统提示词</em> <b id="ltSys">0</b></span>
+      <span class="item item-mem"><i style="background:var(--seg-mem)"></i>Memory <em>记忆·档案·历史</em> <b id="ltMem">0</b></span>
+      <span class="item item-tool"><i style="background:var(--seg-tool)"></i>Tool Result <em>工具结果</em> <b id="ltTool">0</b></span>
+      <span class="item item-cur"><i style="background:var(--seg-cur)"></i>CoT + Output <em>思维链·回答</em> <b id="ltCur">0</b></span>
+      <span class="item"><i style="background:var(--seg-free)"></i>Free <em>剩余</em></span>
+    </div>
+  </div>
+
+  <!-- 循环阶段 -->
+  <div class="cycle">
+    <div class="node think" data-k="think"><span class="dot"></span>CoT 思维链</div>
+    <span class="arrow">→</span>
+    <div class="node tool" data-k="tool"><span class="dot"></span>Tool Calling</div>
+    <span class="arrow">→</span>
+    <div class="node result" data-k="result"><span class="dot"></span>Tool Result</div>
+    <span class="arrow">→</span>
+    <div class="node answer" data-k="answer"><span class="dot"></span>Final Answer</div>
+    <span class="loopback" id="loopback">↺ 信息不足，继续下一轮</span>
+  </div>
+
+  <div class="feedwrap" id="feedwrap"><div class="feed" id="feed"></div></div>
+
+  <div class="controls">
+    <button class="primary" id="play">▶ 自动播放</button>
+    <button class="next" id="next">下一步 ▷</button>
+    <button id="restart">↺ 重置</button>
+    <span class="stepinfo" id="stepinfo">0 / 0</span>
+    <div class="speed">速度 <input type="range" id="speed" min="0.5" max="3" step="0.5" value="1"></div>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const feed=$('feed'), feedwrap=$('feedwrap'), cycleNodes=[...document.querySelectorAll('.node')], loopback=$('loopback');
+const playBtn=$('play'), nextBtn=$('next'), restartBtn=$('restart'), speedEl=$('speed'), stepinfo=$('stepinfo');
+
+// 演示用：容量调低到 8192，让进度条变化明显（真实 cx-agent 为 262,144）
+const MAX_CTX = 8192;
+$('ctxMax').textContent = MAX_CTX.toLocaleString();
+
+let speed=1;
+speedEl.addEventListener('input',e=>speed=parseFloat(e.target.value));
+const wait = ms => new Promise(r=>setTimeout(r, ms/speed));
+
+const CTX0 = { sys:900, mem:600, tool:0, cur:0 };
+const ctx = { ...CTX0 };
+function renderCtx(){
+  const total = ctx.sys+ctx.mem+ctx.tool+ctx.cur;
+  const pct = total/MAX_CTX;
+  $('segSys').style.width  = (ctx.sys /MAX_CTX*100)+'%';
+  $('segMem').style.width  = (ctx.mem /MAX_CTX*100)+'%';
+  $('segTool').style.width = (ctx.tool/MAX_CTX*100)+'%';
+  $('segCur').style.width  = (ctx.cur /MAX_CTX*100)+'%';
+  $('ctxUsed').textContent = Math.round(total).toLocaleString();
+  $('ctxPct').textContent  = (pct*100).toFixed(1)+'%';
+  $('ltSys').textContent  = Math.round(ctx.sys).toLocaleString();
+  $('ltMem').textContent  = Math.round(ctx.mem).toLocaleString();
+  $('ltTool').textContent = Math.round(ctx.tool).toLocaleString();
+  $('ltCur').textContent  = Math.round(ctx.cur).toLocaleString();
+  $('bar').classList.toggle('warn', pct>0.75);
+}
+renderCtx();
+
+// 脚本：完整 ReAct 循环（3 轮迭代），匹配真实 cx-agent 工具
+const script = [
+  {type:'user', label:'User Message · 用户提问', icon:'👤', addTo:'mem', tok:320,
+   text:'我在吃他莫昔芬，最近骨痛加重了，可以同时吃钙片缓解吗？'},
+
+  {type:'iter', text:'— Iteration 1 · 第 1 轮迭代 —'},
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:360,
+   text:'这是医学用药问题：他莫昔芬 + 钙片同服安全性，且骨痛加重需评估。按规则，医学问题必须先调用 grade_medical_risk 做风险分级。'},
+  {type:'tool', label:'Tool Calling · grade_medical_risk <span class="tn">医学风险分级 · 定级 S/A/B0/B1/C，医学问题必先调用</span>', icon:'🔧', addTo:'cur', tok:140,
+   code:'grade_medical_risk({\n  <k>reason</k>: <s>"他莫昔芬治疗中，问钙片同服安全性，伴骨痛加重"</s>,\n  <k>level</k>: <s>"B1"</s>,\n  <k>category</k>: <s>"medication_treatment"</s>\n})'},
+  {type:'result', label:'Tool Result · TOOL_CALL_END (42ms)', icon:'📥', addTo:'tool', tok:360,
+   text:'{ "level":"B1", "strategy":"近期复诊评估，无急症信号；\n  需向医生/药师确认同服间隔，给安全的居家缓解建议" }', loop:true},
+
+  {type:'iter', text:'— Iteration 2 · 第 2 轮迭代 —'},
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:340,
+   text:'已分级 B1。回答前需核对她的结构化档案：当前用药、治疗阶段、近期化验（钙/维D、骨密度），避免给出与她情况冲突的建议。调用 saved_content。'},
+  {type:'tool', label:'Tool Calling · saved_content <span class="tn">读取患者档案 · 用药/治疗阶段/化验，让回答贴合真实情况</span>', icon:'🔧', addTo:'cur', tok:140,
+   code:'saved_content({\n  <k>action</k>: <s>"read"</s>,\n  <k>type</k>: <s>"profile"</s>,\n  <k>fields</k>: [<s>"medications"</s>,<s>"phase"</s>,<s>"recent_labs"</s>]\n})'},
+  {type:'result', label:'Tool Result · TOOL_CALL_END (88ms)', icon:'📥', addTo:'tool', tok:480,
+   text:'{ "medications":["他莫昔芬 20mg qd"], "phase":"内分泌治疗 8个月",\n  "recent_labs":{"VitD":"偏低 18ng/mL","骨密度":"未查"} }', loop:true},
+
+  {type:'iter', text:'— Iteration 3 · 第 3 轮迭代 —'},
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:380,
+   text:'档案显示维D偏低、骨密度未查——骨痛可能与此相关。她可安全补钙，但需与他莫昔芬间隔；同时该提示复诊查骨密度。调 generate_plan 取居家缓解材料。'},
+  {type:'tool', label:'Tool Calling · generate_plan <span class="tn">生成居家干预方案 · 按症状匹配跟练/科普材料</span>', icon:'🔧', addTo:'cur', tok:140,
+   code:'generate_plan({\n  <k>symptom</k>: <s>"内分泌治疗期骨关节痛"</s>,\n  <k>context</k>: <s>"维D偏低，需复诊评估"</s>\n})'},
+  {type:'result', label:'Tool Result · TOOL_CALL_END (310ms)', icon:'📥', addTo:'tool', tok:560,
+   text:'{ "materials":["热敷+关节舒展跟练视频","补钙/维D饮食卡"],\n  "advice":"钙片与他莫昔芬间隔≥2h；建议复诊查骨密度+维D" }'},
+
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:280,
+   text:'三项信息都齐了：安全性、她的档案、缓解方案。信息充分，stop_reason=stop，进入 Final Answer。'},
+  {type:'answer', label:'Final Answer · ANSWER_START', icon:'🍊', addTo:'cur', tok:700,
+   parts:[
+     '钙片和他莫昔芬可以一起吃，但记得间隔 2 小时以上——不是能不能的问题，是怕它们在胃里互相影响吸收。',
+     '你这阵子骨痛加重，结合档案看，维 D 偏低、骨密度还没查过，骨痛有可能跟这个有关，光补钙不一定够。',
+     '这周尽量联系下主管医生或药师，问两件事：钙片和他莫昔芬怎么错开、要不要加查个骨密度和维 D。我也给你存了热敷+关节舒展的跟练，先缓一缓。'
+   ]},
+];
+
+const segOf = {sys:'sys', mem:'mem', tool:'tool', cur:'cur'};
+const kMap={think:'think',tool:'tool',result:'result',answer:'answer'};
+function setNode(k){ cycleNodes.forEach(n=>n.classList.toggle('active', n.dataset.k===k)); }
+// 智能滚动：用户上滑后暂停自动滚动，拉回底部时恢复
+let stickToBottom = true;
+const atBottom = () => feedwrap.scrollHeight - feedwrap.scrollTop - feedwrap.clientHeight < 24;
+feedwrap.addEventListener('scroll', ()=>{ stickToBottom = atBottom(); });
+function scrollFeed(){ if(stickToBottom) feedwrap.scrollTop = feedwrap.scrollHeight; }
+
+async function typeInto(el, text, isHTML){
+  if(isHTML){ el.innerHTML=text; return; }
+  const cursor=document.createElement('span'); cursor.className='cursor';
+  el.textContent=''; el.appendChild(cursor);
+  for(const ch of text){ cursor.insertAdjacentText('beforebegin',ch); await wait(11); }
+  await wait(80); cursor.remove();
+}
+
+// 从来源元素飞一个 token 小球到对应进度条段，落地时增加该段 token
+function flyToBar(sourceEl, segKey, tok){
+  return new Promise(resolve=>{
+    const src = sourceEl.getBoundingClientRect();
+    const dstEl = document.querySelector('.legend .item-'+segKey+' i');
+    const dst = dstEl.getBoundingClientRect();
+    const chip = document.createElement('div');
+    chip.className='fly '+segKey; chip.textContent='+'+tok;
+    document.body.appendChild(chip);
+    const sx=src.left+src.width/2, sy=src.top+12;
+    chip.style.left=sx+'px'; chip.style.top=sy+'px';
+    chip.getBoundingClientRect(); // reflow
+    const dx=(dst.left+dst.width/2)-sx, dy=(dst.top+dst.height/2)-sy;
+    chip.style.transform=`translate(${dx}px,${dy}px) scale(.6)`;
+    chip.style.opacity='0';
+    // 飞行途中开始增加进度条
+    setTimeout(()=>{ ctx[segKey]+=tok; renderCtx(); }, 320/speed);
+    setTimeout(()=>{ chip.remove(); resolve(); }, 640/speed);
+  });
+}
+
+// 执行单个脚本步骤
+async function doStep(){
+  // 迭代标题不单独占一步：随后续消息一起渲染
+  while(idx<script.length && script[idx].type==='iter'){
+    const it=script[idx];
+    const tag=document.createElement('div'); tag.className='iter-tag'; tag.textContent=it.text;
+    feed.appendChild(tag); requestAnimationFrame(()=>tag.classList.add('show'));
+    scrollFeed(); idx++; await wait(220);
+  }
+  if(idx>=script.length){ updateInfo(); return; }
+  const step = script[idx];
+
+  if(kMap[step.type]) setNode(kMap[step.type]);
+  loopback.classList.remove('show');
+
+  const msg=document.createElement('div'); msg.className='msg '+step.type;
+  msg.innerHTML=`<div class="head"><span class="badge">${step.icon}</span>${step.label}</div><div class="body"></div>`;
+  feed.appendChild(msg); requestAnimationFrame(()=>msg.classList.add('show'));
+  scrollFeed(); await wait(160);
+
+  const body=msg.querySelector('.body');
+  if(step.type==='tool'){
+    const html = step.code
+      .replace(/^(\w+)\(/,'<span class="fn">$1</span>(')
+      .replace(/<k>/g,'<span class="k">').replace(/<\/k>/g,'</span>')
+      .replace(/<s>/g,'<span class="s">').replace(/<\/s>/g,'</span>');
+    await typeInto(body, html, true);
+  } else if(step.parts){
+    body.textContent='';
+    for(let i=0;i<step.parts.length;i++){
+      if(i>0){ const br=document.createElement('span'); br.className='brk'; body.appendChild(br); }
+      const span=document.createElement('span'); body.appendChild(span);
+      const cur=document.createElement('span'); cur.className='cursor'; body.appendChild(cur);
+      for(const ch of step.parts[i]){ span.insertAdjacentText('beforeend',ch); await wait(14); scrollFeed(); }
+      cur.remove(); await wait(180);
+    }
+  } else {
+    await typeInto(body, step.text, false);
+  }
+  scrollFeed();
+
+  // 飞向进度条
+  if(step.addTo && step.tok){ await flyToBar(msg, segOf[step.addTo], step.tok); }
+  if(step.loop){ loopback.classList.add('show'); }
+
+  idx++; updateInfo();
+}
+
+let idx=0, busy=false, autoplay=false;
+const realSteps = script.filter(s=>s.type!=='iter').length;
+function countDone(){ return script.slice(0,idx).filter(s=>s.type!=='iter').length; }
+function updateInfo(){
+  stepinfo.textContent = `${countDone()} / ${realSteps}`;
+  const done = idx>=script.length;
+  nextBtn.disabled = busy || done;
+  if(done && !busy){
+    setNode('answer');
+    if(!document.getElementById('endtag')){
+      const total=ctx.sys+ctx.mem+ctx.tool+ctx.cur;
+      const end=document.createElement('div'); end.id='endtag'; end.className='iter-tag'; end.style.borderStyle='solid';
+      end.textContent=`✓ MESSAGE_END · 3 Iterations · 4 Tool Calls · Context ${Math.round(total).toLocaleString()} / ${MAX_CTX.toLocaleString()}`;
+      feed.appendChild(end); requestAnimationFrame(()=>end.classList.add('show')); scrollFeed();
+    }
+    playBtn.textContent='✓ 完成'; playBtn.disabled=true;
+  }
+}
+
+async function stepOnce(){
+  if(busy || idx>=script.length) return;
+  busy=true; nextBtn.disabled=true; playBtn.disabled=true;
+  await doStep();
+  busy=false;
+  if(!autoplay){ playBtn.disabled = idx>=script.length; }
+  updateInfo();
+}
+
+async function playAll(){
+  if(busy) return;
+  autoplay=true; playBtn.disabled=true; nextBtn.disabled=true; playBtn.textContent='播放中…';
+  while(idx<script.length){
+    busy=true; await doStep(); busy=false;
+    if(script[idx-1] && script[idx-1].loop) await wait(450);
+    await wait(220);
+  }
+  autoplay=false; updateInfo();
+}
+
+function reset(){
+  idx=0; busy=false; autoplay=false; stickToBottom=true;
+  feed.innerHTML=''; cycleNodes.forEach(n=>n.classList.remove('active')); loopback.classList.remove('show');
+  ctx.sys=CTX0.sys; ctx.mem=CTX0.mem; ctx.tool=0; ctx.cur=0; renderCtx();
+  playBtn.textContent='▶ 自动播放'; playBtn.disabled=false; nextBtn.disabled=false;
+  updateInfo();
+}
+
+playBtn.addEventListener('click', playAll);
+nextBtn.addEventListener('click', stepOnce);
+restartBtn.addEventListener('click', reset);
+updateInfo();
+</script>
+</body>
+</html>
