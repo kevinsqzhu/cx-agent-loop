@@ -165,7 +165,7 @@
     <button class="next" id="next">下一步 ▷</button>
     <button id="restart">↺ 重置</button>
     <span class="stepinfo" id="stepinfo">0 / 0</span>
-    <div class="speed">速度 <input type="range" id="speed" min="0.5" max="3" step="0.5" value="1"></div>
+    <div class="speed">速度 <input type="range" id="speed" min="0.5" max="3" step="0.5" value="0.5"></div>
   </div>
 </div>
 
@@ -178,7 +178,7 @@ const playBtn=$('play'), nextBtn=$('next'), restartBtn=$('restart'), speedEl=$('
 const MAX_CTX = 8192;
 $('ctxMax').textContent = MAX_CTX.toLocaleString();
 
-let speed=1;
+let speed=0.5;
 speedEl.addEventListener('input',e=>speed=parseFloat(e.target.value));
 const wait = ms => new Promise(r=>setTimeout(r, ms/speed));
 
@@ -214,12 +214,12 @@ const script = [
    text:'我在吃他莫昔芬，最近骨痛加重了，可以同时吃钙片缓解吗？'},
 
   {type:'iter', text:'— Iteration 1 · 第 1 轮迭代 —'},
-  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:360,
-   text:'这是医学用药问题。本轮无需读报告/历史，按规则医学问题在回答前必须先调用一次 grade_medical_risk 做风险分级。'},
-  {type:'tool', label:'Tool Calling · grade_medical_risk <span class="tn">医学风险分级 · 定级 S/A/B0/B1/C，医学问题必先调用一次</span>', icon:'🔧', addTo:'cur', tok:140,
-   code:'grade_medical_risk({\n  <k>reason</k>: <s>"他莫昔芬治疗中，问钙片同服安全性，伴骨痛加重"</s>,\n  <k>level</k>: <s>"B1"</s>,\n  <k>category</k>: <s>"medication_treatment"</s>\n})'},
+  {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:380,
+   text:'这是医学问题，回答前必须先调用 grade_medical_risk 做安全分诊。我先自己判断三个入参：\n· category：问的是钙片能否同服 → 用药/治疗决策 → medication_treatment\n· level：先阻止自行调整；骨痛加重但无急症红旗 → 按该场景规则走 B1（近期复诊确认），不直接判 A\n· reason：把依据浓缩成一句话。'},
+  {type:'tool', label:'Tool Calling · grade_medical_risk <span class="tn">安全分诊关卡 · 三个参数(reason/level/category)均由模型自评后填入，工具据此回处置策略</span>', icon:'🔧', addTo:'cur', tok:140,
+   code:'grade_medical_risk({\n  <k>reason</k>: <s>"他莫昔芬治疗中问钙片同服，伴骨痛加重，无急症信号"</s>,   <s>// 分级依据</s>\n  <k>level</k>: <s>"B1"</s>,                <s>// 模型自评等级：近期复诊评估</s>\n  <k>category</k>: <s>"medication_treatment"</s>   <s>// 模型自评场景：用药/治疗决策</s>\n})'},
   {type:'result', label:'Tool Result · TOOL_CALL_END (42ms)', icon:'📥', addTo:'tool', tok:360,
-   text:'{ "level":"B1", "strategy":"近期复诊评估，无急症信号；\n  需向医生/药师确认同服间隔，给安全的居家缓解建议" }', loop:true},
+   text:'{ "strategy":"对应 B1 的处置口径：阻止自行调整用药；\n  无急症信号，引导近期复诊、向医生/药师确认同服间隔；\n  可给安全的居家缓解建议" }', loop:true},
 
   {type:'iter', text:'— Iteration 2 · 第 2 轮迭代 —'},
   {type:'think', label:'CoT 思维链 · <thinking>', icon:'🧠', addTo:'cur', tok:380,
